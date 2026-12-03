@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>kr.co.rotex.ysync</groupId><artifactId>yonsei-sync</artifactId><version>0.2.0-SNAPSHOT</version></parent>
+  <artifactId>ys-batch</artifactId>
+  <name>ys-batch (스케줄러·락·작업 실행)</name>
+  <dependencies>
+    <dependency><groupId>kr.co.rotex.ysync</groupId><artifactId>ys-core</artifactId></dependency>
+    <dependency><groupId>kr.co.rotex.ysync</groupId><artifactId>ys-infra</artifactId></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId></dependency>
+  </dependencies>
+</project>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>kr.co.rotex.ysync</groupId><artifactId>yonsei-sync</artifactId><version>0.2.0-SNAPSHOT</version></parent>
+  <artifactId>ys-core</artifactId>
+  <name>ys-core (변환 규칙·모델, DB/UI 비의존)</name>
+  <!-- 의존성 없음: java.sql 조차 사용하지 않는다 -->
+</project>
