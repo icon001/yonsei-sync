@@ -33,7 +33,16 @@ class MemberRulesTest {
         assertThat(MemberRules.validate(row("S1", "홍", null, "5", 1))).isNull();   // 상위부서 없음은 허용(지점 000)
         assertThat(MemberRules.validate(row("S1", "홍", "A", "X", 1)).code()).isEqualTo("GUBUN_INVALID");
         assertThat(MemberRules.validate(row("S1", "홍", "A", "5", 9)).code()).isEqualTo("STATUS_INVALID");
-        assertThat(MemberRules.validate(row("S1", "홍", "A", "5", null)).code()).isEqualTo("STATUS_INVALID");
+        assertThat(MemberRules.validate(row("S1", "홍", "A", "5", null))).isNull();   // NULL 상태는 제적(4)으로 처리
+    }
+
+    @Test
+    void nullStatus_isExpelled() {
+        MemberRow r = row("S1", "홍", "A", "5", null);
+        assertThat(r.status()).isEqualTo(4);
+        assertThat(MemberRules.wgCode(r)).isEqualTo("4");
+        assertThat(MemberRules.isRetired(r)).isTrue();
+        assertThat(MemberRules.hash(r)).isEqualTo(MemberRules.hash(row("S1", "홍", "A", "5", 4)));
     }
 
     @Test
