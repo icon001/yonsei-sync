@@ -330,13 +330,27 @@ public final class CardRealtimeJob implements Job {
                     }
                 }
             }
-            if (exists && owner != null && !owner.trim().equals(key)) {
-                problems.add(new Problem(key, "CARD_OWNED_BY_OTHER", "카드번호가 다른 사용자(" + owner.trim() + ")에게 등록됨: " + cardNo));
-                return Outcome.ERROR;
-            }
+            // 다른 사용자의 카드번호이면 나중에 들어온(M_UPDT가 늦은) 사용자가 가져간다.
+            boolean takeover = exists && owner != null && !owner.trim().equals(key);
+            if (takeover && ownedByLater(owner.trim(), cardNo, r)) return Outcome.UNCHANGED;
 
             boolean change = false;
-            if (!exists) {
+            if (takeover) {
+                // 이전 소유자의 권한을 모두 회수한다. 새 소유자의 권한은 아래 카드 교체에서 새 소유자의 기존 카드로부터 받는다.
+                int revoked = revokePermissions(cardNo, now);
+                try (PreparedStatement ps = work.prepareStatement(
+                        "UPDATE TB_CARD SET EM_CODE=?,CA_GUBUN=?,CA_CARDTYPE=?,CO_COMPANYCODE=?,CA_UPDATETIME=?,CA_UPDATEOPERATOR=? "
+                                + "WHERE GROUP_CODE=? AND CA_CARDNO=?")) {
+                    ps.setString(1, key); ps.setString(2, gubun); ps.setString(3, state); ps.setString(4, company);
+                    ps.setString(5, now); ps.setString(6, OPERATOR); ps.setString(7, c.groupCode); ps.setString(8, cardNo);
+                    ps.executeUpdate();
+                }
+                cur.add(new Change(owner.trim(), "CARD", "UPDATE", "카드 회수: CA_CARDNO=" + cardNo + " → 사용자 " + key
+                        + "; 권한 회수 " + revoked + "건"));
+                cur.add(new Change(key, "CARD", "UPDATE", "카드 소유자 변경: CA_CARDNO=" + cardNo + "; EM_CODE " + owner.trim() + " → " + key
+                        + "; CA_GUBUN=" + gubun + "; CA_CARDTYPE=" + state));
+                change = true;
+            } else if (!exists) {
                 try (PreparedStatement ps = work.prepareStatement(
                         "INSERT INTO TB_CARD (GROUP_CODE,CA_CARDNO,CA_GUBUN,CA_CARDTYPE,CO_COMPANYCODE,EM_CODE,CA_UPDATETIME,CA_UPDATEOPERATOR) "
                                 + "VALUES (?,?,?,?,?,?,?,?)")) {
@@ -389,6 +403,28 @@ public final class CardRealtimeJob implements Job {
                 change = true;
             }
             return change ? Outcome.CHANGED : Outcome.UNCHANGED;
+        }
+
+        /**
+         * 현재 소유자의 소스 카드도 같은 번호이고 더 나중에 바뀐 것이면 true(이번 행은 반영하지 않는다).
+         * 전체실행·보류 재처리로 이전 사용자의 행을 다시 읽어도 소유자가 되돌아가지 않게 한다.
+         * M_UPDT가 같으면 읽는 순서(M_UPDT, M_KEY)상 뒤인 쪽이 가진다.
+         */
+        boolean ownedByLater(String owner, String cardNo, CardRow r) throws SQLException {
+            try (PreparedStatement ps = src.prepareStatement(
+                    "SELECT M_KEY,M_CARDTYPE,M_AUTHTYPE,M_CARDCNT,M_CARDNO,M_CARDSTOP,M_UPDT FROM " + c.cardTable + " WHERE M_KEY=?")) {
+                ps.setString(1, owner);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        CardRow o = new CardRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                                rs.getString(5), rs.getString(6), rs.getString(7));
+                        if (CardRules.validate(o) != null || !cardNo.equals(CardRules.cardNo(o).no())) continue;
+                        int cmp = Values.nvl(o.updt(), "").compareTo(Values.nvl(r.updt(), ""));
+                        if (cmp > 0 || (cmp == 0 && owner.compareTo(r.key().trim()) > 0)) return true;
+                    }
+                }
+            }
+            return false;
         }
 
         /**
@@ -446,7 +482,19 @@ public final class CardRealtimeJob implements Job {
             }
         }
 
+        /** 구카드의 권한(L)을 신카드로 복사한다. 신카드에 같은 장치의 권한 행(회수된 N 등)이 있으면 구카드 값으로 덮어쓴다. */
         int copyPermissions(String from, String to, String now) throws SQLException {
+            int updated;
+            try (PreparedStatement ps = work.prepareStatement(
+                    "UPDATE t SET t.DE_DOOR1=s.DE_DOOR1,t.DE_DOOR2=s.DE_DOOR2,t.DE_USEACCESS=s.DE_USEACCESS,t.DE_USEALARM=s.DE_USEALARM,"
+                            + "t.DE_TIMECODE=s.DE_TIMECODE,t.DE_PERMIT=s.DE_PERMIT,t.DE_RCVACK='N',t.DE_UPDATETIME=?,t.DE_UPDATEOPERATOR=?,"
+                            + "t.AC_MCUID=s.AC_MCUID FROM TB_DEVICECARDNO t JOIN TB_DEVICECARDNO s ON s.GROUP_CODE=t.GROUP_CODE "
+                            + "AND s.AC_NODENO=t.AC_NODENO AND s.AC_ECUID=t.AC_ECUID "
+                            + "WHERE t.GROUP_CODE=? AND t.CA_CARDNO=? AND s.CA_CARDNO=? AND s.DE_PERMIT='L'")) {
+                ps.setString(1, now); ps.setString(2, OPERATOR);
+                ps.setString(3, c.groupCode); ps.setString(4, to); ps.setString(5, from);
+                updated = ps.executeUpdate();
+            }
             try (PreparedStatement ps = work.prepareStatement(
                     "INSERT INTO TB_DEVICECARDNO (GROUP_CODE,AC_NODENO,AC_ECUID,CA_CARDNO,DE_DOOR1,DE_DOOR2,DE_USEACCESS,DE_USEALARM,"
                             + "DE_TIMECODE,DE_PERMIT,DE_RCVACK,DE_UPDATETIME,DE_UPDATEOPERATOR,AC_MCUID) "
@@ -457,7 +505,7 @@ public final class CardRealtimeJob implements Job {
                             + "AND t.AC_ECUID=s.AC_ECUID AND t.CA_CARDNO=?)")) {
                 ps.setString(1, to); ps.setString(2, now); ps.setString(3, OPERATOR);
                 ps.setString(4, c.groupCode); ps.setString(5, from); ps.setString(6, to);
-                return ps.executeUpdate();
+                return updated + ps.executeUpdate();
             }
         }
 

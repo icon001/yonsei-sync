@@ -312,18 +312,76 @@ class CardRealtimeJobTest {
         }
     }
 
+    private void permit(String cardNo, int node, String door1, String door2) throws Exception {
+        exec(false, "INSERT INTO TB_DEVICECARDNO (GROUP_CODE,AC_NODENO,AC_ECUID,CA_CARDNO,DE_DOOR1,DE_DOOR2,DE_PERMIT,DE_RCVACK) "
+                + "VALUES ('1234567890'," + node + ",'01','" + cardNo + "','" + door1 + "','" + door2 + "','L','Y')");
+    }
+
+    private String permission(String cardNo, int node) throws Exception {
+        return str("SELECT DE_PERMIT+DE_RCVACK+DE_DOOR1+DE_DOOR2 FROM TB_DEVICECARDNO WHERE CA_CARDNO='" + cardNo + "' AND AC_NODENO=" + node);
+    }
+
     @Test
-    void cardOwnedByOtherMember_isIsolatedAsError() throws Exception {
+    void cardTakenByLaterMember_revokesOldPermissionsAndFollowsNewOwnersPermissions() throws Exception {
         daily();
         card.run();
+        String abc = "AB000002********", own = "AB000004********";
+        permit(abc, 1, "1", "0");   // 이전 소유자만 가진 장치
+        permit(abc, 3, "1", "0");   // 둘 다 가진 장치(문 설정이 다름)
+        permit(own, 2, "1", "1");   // 새 소유자만 가진 장치
+        permit(own, 3, "0", "1");
         try {
             exec(true, "UPDATE Y_MCARDTYPE SET M_CARDNO='AB000002',M_UPDT='" + ts(4) + "' WHERE M_KEY='S100000004'");
             JobResult r = card.run();
-            assertThat(r.error()).isEqualTo(1);
-            assertThat(count("SELECT COUNT(*) FROM YS_SYNC_ERROR WHERE ERR_CODE='CARD_OWNED_BY_OTHER'")).isEqualTo(1);
-            assertThat(str("SELECT EM_CODE FROM TB_CARD WHERE CA_CARDNO='AB000002********'")).isEqualTo("S100000002");
+            assertThat(r.error()).as(r.message()).isZero();
+            // 전체실행으로 이전 소유자의 행을 다시 읽어도 되돌아가지 않는다.
+            for (int i = 0; i < 2; i++) {
+                assertThat(str("SELECT EM_CODE FROM TB_CARD WHERE CA_CARDNO='" + abc + "'")).isEqualTo("S100000004");
+                assertThat(count("SELECT COUNT(*) FROM TB_CARD WHERE CA_CARDNO='" + own + "'")).isZero();
+                assertThat(permission(abc, 1)).isEqualTo("NN10");
+                assertThat(permission(abc, 2)).isEqualTo("LN11");
+                assertThat(permission(abc, 3)).isEqualTo("LN01");
+                assertThat(permission(own, 2)).startsWith("NN");
+                assertThat(permission(own, 3)).startsWith("NN");
+                assertThat(card.runFull().error()).isZero();
+            }
         } finally {
             exec(true, "UPDATE Y_MCARDTYPE SET M_CARDNO='AB000004',M_UPDT='20260901081500' WHERE M_KEY='S100000004'");
+        }
+    }
+
+    @Test
+    void cardTakenByMemberWithoutPreviousCard_leavesNoPermission() throws Exception {
+        daily();
+        card.run();
+        String abc = "AB000002********";
+        permit(abc, 1, "1", "0");
+        exec(false, "DELETE FROM TB_CARD WHERE EM_CODE='S100000004'");
+        try {
+            exec(true, "UPDATE Y_MCARDTYPE SET M_CARDNO='AB000002',M_UPDT='" + ts(4) + "' WHERE M_KEY='S100000004'");
+            card.run();
+            assertThat(str("SELECT EM_CODE FROM TB_CARD WHERE CA_CARDNO='" + abc + "'")).isEqualTo("S100000004");
+            assertThat(permission(abc, 1)).isEqualTo("NN10");
+        } finally {
+            exec(true, "UPDATE Y_MCARDTYPE SET M_CARDNO='AB000004',M_UPDT='20260901081500' WHERE M_KEY='S100000004'");
+        }
+    }
+
+    @Test
+    void switchingBackToPreviousCard_restoresPermissions() throws Exception {
+        daily();
+        card.run();
+        String abc = "AB000002********";
+        permit(abc, 1, "1", "0");
+        try {
+            exec(true, "UPDATE Y_MCARDTYPE SET M_CARDNO='AB999999',M_UPDT='" + ts(4) + "' WHERE M_KEY='S100000002'");
+            card.run();
+            exec(true, "UPDATE Y_MCARDTYPE SET M_CARDNO='AB000002',M_UPDT='" + ts(5) + "' WHERE M_KEY='S100000002'");
+            card.run();
+            assertThat(permission(abc, 1)).isEqualTo("LN10");
+            assertThat(permission("AB999999********", 1)).startsWith("NN");
+        } finally {
+            exec(true, "UPDATE Y_MCARDTYPE SET M_CARDNO='AB000002',M_UPDT='20260901081500' WHERE M_KEY='S100000002'");
         }
     }
 
