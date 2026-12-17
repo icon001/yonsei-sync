@@ -23,7 +23,7 @@ public final class MainFrame extends JFrame {
 
     private final AppContext ctx;
     private final DefaultTableModel statusModel = new DefaultTableModel(
-            new String[]{"작업", "상태", "마지막 실행", "읽음", "성공", "오류", "메시지"}, 0) {
+            new String[]{"작업", "상태", "마지막 실행", "읽음", "성공", "오류", "건너뜀", "메시지"}, 0) {
         public boolean isCellEditable(int r, int c) { return false; }
     };
     private AdminPanels.Panel historyPanel, changePanel, errorPanel, logPanel;
@@ -149,7 +149,7 @@ public final class MainFrame extends JFrame {
     /** 현황의 작업별 요약 카드. */
     private static final class StatCard extends Ui.Card {
         private final Ui.Chip state = new Ui.Chip();
-        private final JLabel read = number(Ui.INK), ok = number(Ui.OK), error = number(Ui.ERR);
+        private final JLabel read = number(Ui.INK), ok = number(Ui.OK), error = number(Ui.ERR), skipped = number(Ui.SUB);
         private final JLabel last = Ui.sub(" ");
 
         StatCard(String title) {
@@ -158,11 +158,12 @@ public final class MainFrame extends JFrame {
             head.setOpaque(false);
             head.add(Ui.heading(title), BorderLayout.WEST);
             head.add(state, BorderLayout.EAST);
-            JPanel nums = new JPanel(new GridLayout(1, 3, 12, 0));
+            JPanel nums = new JPanel(new GridLayout(1, 4, 8, 0));
             nums.setOpaque(false);
             nums.add(cell("읽음", read));
             nums.add(cell("성공", ok));
             nums.add(cell("오류", error));
+            nums.add(cell("건너뜀", skipped));
             add(head, BorderLayout.NORTH);
             add(nums, BorderLayout.CENTER);
             add(last, BorderLayout.SOUTH);
@@ -188,6 +189,7 @@ public final class MainFrame extends JFrame {
             read.setText(r == null ? "-" : String.format("%,d", (long) r.read()));
             ok.setText(r == null ? "-" : String.format("%,d", (long) r.ok()));
             error.setText(r == null ? "-" : String.format("%,d", (long) r.error()));
+            skipped.setText(r == null ? "-" : String.format("%,d", (long) r.skipped()));
             String text = r == null ? "아직 실행한 적이 없습니다" : "마지막 실행 " + r.finishedAt().format(TS) + " · " + r.message();
             last.setText(text);
             last.setToolTipText(text);
@@ -209,10 +211,11 @@ public final class MainFrame extends JFrame {
         JTable table = new JTable(statusModel);
         Ui.style(table);
         Ui.chipColumn(table, "상태", v -> v, MainFrame::stateTone);
-        int[] widths = {180, 80, 140, 64, 64, 56, 200};
+        int[] widths = {180, 80, 140, 56, 56, 56, 64, 200};
         for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         table.getColumnModel().getColumn(0).setMinWidth(175);   // 작업 이름이 잘리지 않게
         table.getColumnModel().getColumn(2).setMinWidth(145);   // 마지막 실행 시각
+        table.getColumnModel().getColumn(1).setMinWidth(76);    // 상태 표시
         Ui.Card tableCard = new Ui.Card(new BorderLayout());
         tableCard.add(Ui.scroll(table), BorderLayout.CENTER);
         JButton runDaily = Ui.primary("일배치 지금 실행");
@@ -495,7 +498,7 @@ public final class MainFrame extends JFrame {
             Object[] v = {k.label(), state,
                     r == null ? "-" : r.finishedAt().format(TS),
                     r == null ? "" : r.read(), r == null ? "" : r.ok(), r == null ? "" : r.error(),
-                    r == null ? "" : r.message()};
+                    r == null ? "" : r.skipped(), r == null ? "" : r.message()};
             statCards.get(k).update(state, r);
             if (fresh) statusModel.addRow(v);
             else for (int i = 0; i < v.length; i++)

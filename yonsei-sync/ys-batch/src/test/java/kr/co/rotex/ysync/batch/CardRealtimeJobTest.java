@@ -187,7 +187,9 @@ class CardRealtimeJobTest {
             exec(true, "UPDATE Y_MEMBER SET Y_NAME='변경이름' WHERE Y_YEY='S100000002'",
                     "UPDATE Y_MCARDTYPE SET M_UPDT='" + java.time.LocalDateTime.now().minusMinutes(1)
                             .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + "' WHERE M_KEY='S100000002'");
-            card.run();   // 카드가 다시 읽힐 때 변경된 구성원도 반영
+            JobResult r = card.run();   // 카드가 다시 읽힐 때 변경된 구성원도 반영
+            assertThat(r.ok()).as(r.message()).isEqualTo(1);   // 카드는 그대로이고 사원정보만 바뀌어도 성공
+            assertThat(r.ok() + r.error() + r.skipped()).as(r.message()).isEqualTo(r.read());
             assertThat(str("SELECT EM_NAME FROM TB_EMPLOYEE WHERE EM_CODE='S100000002'")).isEqualTo("변경이름");
             assertThat(str("SELECT TOP 1 DETAIL FROM YS_SYNC_CHANGE WHERE SRC_KEY='S100000002' AND TARGET='EMPLOYEE' AND ACTION='UPDATE' ORDER BY CHG_ID DESC"))
                     .contains("EM_NAME(이름)").contains("→ 변경이름");

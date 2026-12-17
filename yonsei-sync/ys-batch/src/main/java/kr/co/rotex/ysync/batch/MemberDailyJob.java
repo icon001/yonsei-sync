@@ -192,7 +192,8 @@ public final class MemberDailyJob implements Job {
             if (!c.dryRun) writeState(stored);
             if (!c.dryRun) purgeRetired();
             if (!c.dryRun) purgeOld();
-            return new JobResult(kind(), start, LocalDateTime.now(), read, inserted + updated, errors, unchanged, summary());
+            return new JobResult(kind(), start, LocalDateTime.now(), read, inserted + updated, errors,
+                    read - inserted - updated - errors, summary());   // 건너뜀 = 무변경 + 퇴직자 제외 등
         }
 
         String summary() {

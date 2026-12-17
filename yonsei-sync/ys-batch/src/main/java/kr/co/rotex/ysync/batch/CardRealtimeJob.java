@@ -166,8 +166,9 @@ public final class CardRealtimeJob implements Job {
             if (newKey != null && !newKey.equals(stored)) {
                 if (c.dryRun) dryCursor = newKey; else writeState(newKey);
             }
-            JobResult res = new JobResult(kind(), start, LocalDateTime.now(), read, changed + retried, errors,
-                    unchanged + pending, summary());
+            JobResult res = new JobResult(kind(), start, LocalDateTime.now(),
+                    changed + retried + errors + unchanged + pending,   // 읽음에는 이번에 다시 처리한 보류 건도 포함(= 성공 + 오류 + 건너뜀)
+                    changed + retried, errors, unchanged + pending, summary());
             if (changed + retried + errors + pending > 0 || !changes.isEmpty()) writeLog(res);
             return res;
         }
@@ -277,7 +278,10 @@ public final class CardRealtimeJob implements Job {
 
         Outcome applyCard(CardRow r) throws SQLException {
             cur.clear();
+            int membersBefore = members;
             Outcome o = applyCard0(r);
+            // 카드는 그대로여도 이 행으로 사원정보가 반영됐으면 성공으로 센다.
+            if (o == Outcome.UNCHANGED && members > membersBefore) o = Outcome.CHANGED;
             changes.addAll(cur);
             return o;
         }

@@ -112,6 +112,7 @@ class MemberDailyJobTest {
     void realRun_appliesRules_isolatesErrors_andIsIdempotent() throws Exception {
         JobResult r1 = run();
         assertThat(r1.error()).as(r1.message()).isEqualTo(2);   // 중복 키 2 (상위부서 없음은 지점 000으로 반영)
+        assertThat(r1.ok() + r1.error() + r1.skipped()).as(r1.message()).isEqualTo(r1.read());
         assertThat(count("SELECT COUNT(*) FROM TB_EMPLOYEE")).isEqualTo(r1.ok());
         assertThat(count("SELECT COUNT(*) FROM YS_SYNC_ERROR WHERE ERR_CODE='ORG_MISSING'")).isZero();
         // 변경내역: 신규 반영한 사원마다 1건, 근무구분 포함
@@ -161,6 +162,7 @@ class MemberDailyJobTest {
         JobResult r2 = run();
         assertThat(r2.ok()).isZero();
         assertThat(r2.error()).isEqualTo(2);
+        assertThat(r2.ok() + r2.error() + r2.skipped()).as(r2.message()).isEqualTo(r2.read());
         assertThat(count("SELECT COUNT(*) FROM TB_EMPLOYEE")).isEqualTo(r1.ok());
         assertThat(count("SELECT COUNT(*) FROM TB_COMPANY")).isEqualTo(companies);
         assertThat(count("SELECT COUNT(*) FROM YS_CODEMAP")).isEqualTo(codemap);
