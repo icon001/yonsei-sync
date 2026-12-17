@@ -1,6 +1,5 @@
 package kr.co.rotex.ysync.app;
 
-import com.formdev.flatlaf.FlatLightLaf;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,7 +39,7 @@ public final class Main {
             log.warn("이미 실행 중인 인스턴스가 있어 종료합니다.");
             System.exit(2);
         }
-        FlatLightLaf.setup();
+        Ui.setup();
         final boolean showNow = show;
         SwingUtilities.invokeAndWait(() -> {
             MainFrame frame = new MainFrame(ctx);

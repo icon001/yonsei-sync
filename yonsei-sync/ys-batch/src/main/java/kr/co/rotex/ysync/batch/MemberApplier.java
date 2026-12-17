@@ -187,6 +187,11 @@ final class MemberApplier implements AutoCloseable {
                 if (d.length() > 0) d.append("; ");
                 d.append(FIELDS[k]).append(' ').append(o == null ? "(없음)" : o).append(" → ").append(n == null ? "(없음)" : n);
             }
+            // Y_STATUS(근무구분)가 바뀌면 그 사원의 카드를 컨트롤러로 다시 보낸다. 근무구분이 비어 있던 사원을 처음 채우는 것은 변경으로 보지 않는다.
+            if (old[6] != null && !old[6].equals(wg)) {
+                int n = resendCards(key, now);
+                if (n > 0) d.append("; 권한 재전송 대기(DE_RCVACK=N) ").append(n).append("건");
+            }
             changes.add(new Change(key, "EMPLOYEE", "UPDATE", d.length() > 0 ? d.toString() : "변경 필드 없음(원본 부서명/규칙 갱신)"));
         } else {
             insEmp.setString(1, c.groupCode);
@@ -205,10 +210,24 @@ final class MemberApplier implements AutoCloseable {
             changes.add(new Change(key, "EMPLOYEE", "INSERT", "신규 등록: 이름=" + nameCut + "; CO_JIJUMCODE=" + jijum + "; CO_DEPARTCODE=" + depart
                     + "; PO_POSICODE=" + posi + "; WG_CODE=" + wg + (retire == null ? "" : "; EM_RETIREDATE=" + retire)));
         }
-        // 퇴직·휴직은 WG_CODE만 바꾼다. 카드 상태(CA_CARDTYPE)는 Y_MCARDTYPE.M_CARDSTOP으로만 결정한다.
+        // 퇴직·휴직은 WG_CODE를 바꾸고 권한을 재전송할 뿐이다. 카드 상태(CA_CARDTYPE)는 Y_MCARDTYPE.M_CARDSTOP으로만 결정한다.
         if (oldHash == null) { insHash.setString(1, key); insHash.setString(2, hash); insHash.executeUpdate(); }
         else { updHash.setString(1, hash); updHash.setString(2, key); updHash.executeUpdate(); }
         return res;
+    }
+
+    /** 사원이 가진 모든 카드의 권한 행을 재전송 대기(DE_RCVACK='N')로 둔다. DE_PERMIT은 그대로 둔다. */
+    private int resendCards(String key, String now) throws SQLException {
+        try (PreparedStatement ps = work.prepareStatement(
+                "UPDATE TB_DEVICECARDNO SET DE_RCVACK='N',DE_UPDATETIME=?,DE_UPDATEOPERATOR=? "
+                        + "WHERE GROUP_CODE=? AND CA_CARDNO IN (SELECT CA_CARDNO FROM TB_CARD WHERE GROUP_CODE=? AND EM_CODE=?)")) {
+            ps.setString(1, now);
+            ps.setString(2, OPERATOR);
+            ps.setString(3, c.groupCode);
+            ps.setString(4, c.groupCode);
+            ps.setString(5, key);
+            return ps.executeUpdate();
+        }
     }
 
     private boolean employeeExists(String key) throws SQLException {

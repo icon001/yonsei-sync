@@ -241,6 +241,25 @@ class MemberDailyJobTest {
         assertThat(str("SELECT CA_CARDTYPE FROM TB_CARD WHERE CA_CARDNO='TESTCARD01'")).isEqualTo("1");
         assertThat(str("SELECT DE_PERMIT+DE_RCVACK FROM TB_DEVICECARDNO WHERE CA_CARDNO='TESTCARD01'")).isEqualTo("LY");
     }
+
+    @Test
+    void statusChange_marksEmployeeCardsForResend() throws Exception {
+        seedEmployee("S200000002");   // 재직(1) → 원본은 졸업(3)
+        try (Connection c = connector.openTarget(cfg); Statement st = c.createStatement()) {
+            st.executeUpdate("DELETE FROM TB_DEVICECARDNO WHERE CA_CARDNO IN ('TESTCARD03','TESTCARD04')");
+            st.executeUpdate("INSERT INTO TB_CARD (GROUP_CODE,CA_CARDNO,CA_GUBUN,CA_CARDTYPE,CO_COMPANYCODE,EM_CODE) "
+                    + "VALUES ('1234567890','TESTCARD03','1','1','001','S200000002')");
+            for (String card : new String[]{"TESTCARD03", "TESTCARD04"})   // 04는 이 사원의 카드가 아니다
+                st.executeUpdate("INSERT INTO TB_DEVICECARDNO (GROUP_CODE,AC_NODENO,AC_ECUID,CA_CARDNO,DE_DOOR1,DE_DOOR2,DE_PERMIT,DE_RCVACK) "
+                        + "VALUES ('1234567890',1,'01','" + card + "','1','0','L','Y')");
+        }
+        run();
+        assertThat(str("SELECT DE_PERMIT+DE_RCVACK FROM TB_DEVICECARDNO WHERE CA_CARDNO='TESTCARD03'")).isEqualTo("LN");
+        assertThat(str("SELECT DE_PERMIT+DE_RCVACK FROM TB_DEVICECARDNO WHERE CA_CARDNO='TESTCARD04'")).isEqualTo("LY");
+        assertThat(str("SELECT CA_CARDTYPE FROM TB_CARD WHERE CA_CARDNO='TESTCARD03'")).isEqualTo("1");
+        assertThat(str("SELECT DETAIL FROM YS_SYNC_CHANGE WHERE SRC_KEY='S200000002'")).contains("DE_RCVACK=N) 1건");
+    }
+
     @Test
     void retiredOverKeepPeriod_deletesEmployeeAndCard_butRevokesPermissionsToNN() throws Exception {
         seedEmployee("S200000002");

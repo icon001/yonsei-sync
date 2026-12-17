@@ -14,8 +14,10 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.sql.Connection;
 import java.time.format.DateTimeFormatter;
+import java.util.EnumMap;
+import java.util.Map;
 
-/** 메인 화면: 현황 / 환경설정 / 연동내역 / 오류·보류 / 로그. 3~7단계에서 내용을 채운다. */
+/** 메인 화면: 왼쪽 메뉴로 현황 / 환경설정 / 연동내역 / 변경내역 / 오류·보류 / 로그를 전환한다. */
 public final class MainFrame extends JFrame {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -25,6 +27,12 @@ public final class MainFrame extends JFrame {
         public boolean isCellEditable(int r, int c) { return false; }
     };
     private AdminPanels.Panel historyPanel, changePanel, errorPanel, logPanel;
+    private final CardLayout pages = new CardLayout();
+    private final JPanel content = new JPanel(pages);
+    private final JLabel pageTitle = new JLabel();
+    private final JLabel pageSub = Ui.sub(" ");
+    private JComponent currentPage;
+    private final Map<JobKind, StatCard> statCards = new EnumMap<>(JobKind.class);
 
     // 환경설정 입력
     private final JComboBox<SourceDbType> srcType = new JComboBox<>(SourceDbType.values());
@@ -48,27 +56,55 @@ public final class MainFrame extends JFrame {
         super("연세대학교 모바일 학생증 연동");
         this.ctx = ctx;
         setIconImages(AppIcon.all());
+        for (JSpinner sp : new JSpinner[]{srcPort, tgtPort, pollSec})
+            sp.setEditor(new JSpinner.NumberEditor(sp, "#"));   // 천 단위 구분 기호 없이 1433으로 표시
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new java.awt.event.WindowAdapter() {   // X = 종료가 아니라 트레이로 숨김(종료는 트레이 메뉴)
             @Override public void windowClosing(java.awt.event.WindowEvent e) { setVisible(false); }
         });
-        setSize(900, 560);
+        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setSize(Math.min(1180, screen.width), Math.min(780, screen.height));
+        setMinimumSize(new Dimension(Math.min(1000, screen.width), Math.min(620, screen.height)));
         setLocationRelativeTo(null);
 
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("현황", statusTab());
-        tabs.addTab("환경설정", settingsTab());
         AdminPanels admin = new AdminPanels(ctx);
         historyPanel = admin.history();
         errorPanel = admin.errorsAndPending();
         logPanel = admin.logFile();
         changePanel = admin.changes();
-        tabs.addTab("연동내역", historyPanel.component());
-        tabs.addTab("변경내역", changePanel.component());
-        tabs.addTab("오류/보류", errorPanel.component());
-        tabs.addTab("로그", logPanel.component());
-        tabs.addChangeListener(e -> refreshTab(tabs.getSelectedComponent()));
-        add(tabs);
+
+        JPanel side = new JPanel();
+        side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
+        side.setBackground(Ui.SIDE);
+        side.setBorder(BorderFactory.createEmptyBorder(22, 14, 16, 14));
+        side.setPreferredSize(new Dimension(200, 0));
+        side.add(sideText("연세대학교", Ui.SIDE_SUB, Font.PLAIN, 12f));
+        side.add(sideText("모바일 학생증 연동", Color.WHITE, Font.BOLD, 16f));
+        side.add(Box.createVerticalStrut(22));
+        ButtonGroup group = new ButtonGroup();
+        addPage(side, group, "현황", "작업 상태를 확인하고 실행합니다", statusTab(), null);
+        addPage(side, group, "환경설정", "DB 접속과 실행 주기를 설정합니다", settingsTab(), null);
+        addPage(side, group, "연동내역", "작업별 실행 결과", historyPanel.component(), historyPanel.refresh());
+        addPage(side, group, "변경내역", "타깃에 반영된 변경", changePanel.component(), changePanel.refresh());
+        addPage(side, group, "오류/보류", "처리하지 못한 항목", errorPanel.component(), errorPanel.refresh());
+        addPage(side, group, "로그", "일자별 로그 파일", logPanel.component(), logPanel.refresh());
+        side.add(Box.createVerticalGlue());
+        side.add(sideText("<html>창을 닫아도 트레이에서<br>계속 실행됩니다</html>", Ui.SIDE_SUB, Font.PLAIN, 12f));
+
+        pageTitle.setFont(pageTitle.getFont().deriveFont(Font.BOLD, 22f));
+        JPanel head = new JPanel(new GridLayout(0, 1, 0, 2));
+        head.setOpaque(false);
+        head.add(pageTitle);
+        head.add(pageSub);
+        content.setOpaque(false);
+        JPanel main = new JPanel(new BorderLayout(0, 16));
+        main.setBackground(Ui.GROUND);
+        main.setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
+        main.add(head, BorderLayout.NORTH);
+        main.add(content, BorderLayout.CENTER);
+
+        add(side, BorderLayout.WEST);
+        add(main, BorderLayout.CENTER);
 
         loadSettings();
         refreshStatus();
@@ -76,19 +112,110 @@ public final class MainFrame extends JFrame {
         ctx.runner.addListener(r -> SwingUtilities.invokeLater(() -> onResult(r)));
     }
 
-    private void refreshTab(Component c) {
-        if (c == historyPanel.component()) historyPanel.refresh().run();
-        else if (c == changePanel.component()) changePanel.refresh().run();
-        else if (c == errorPanel.component()) errorPanel.refresh().run();
-        else if (c == logPanel.component()) logPanel.refresh().run();
+    private static JLabel sideText(String text, Color color, int style, float size) {
+        JLabel l = new JLabel(text);
+        l.setForeground(color);
+        l.setFont(l.getFont().deriveFont(style, size));
+        l.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 0));
+        l.setAlignmentX(LEFT_ALIGNMENT);
+        return l;
+    }
+
+    private final Map<JComponent, Runnable> refreshers = new java.util.HashMap<>();
+
+    /** 왼쪽 메뉴 항목과 본문 화면을 함께 등록한다. 첫 항목이 처음 화면이 된다. */
+    private void addPage(JPanel side, ButtonGroup group, String title, String subtitle, JComponent page, Runnable refresh) {
+        Ui.NavButton b = new Ui.NavButton(title);
+        if (refresh != null) refreshers.put(page, refresh);
+        content.add(page, title);
+        Runnable open = () -> {
+            currentPage = page;
+            pages.show(content, title);
+            pageTitle.setText(title);
+            pageSub.setText(subtitle);
+        };
+        b.addActionListener(e -> { open.run(); refreshPage(); });
+        group.add(b);
+        side.add(b);
+        side.add(Box.createVerticalStrut(4));
+        if (group.getButtonCount() == 1) { b.setSelected(true); open.run(); }
+    }
+
+    private void refreshPage() {
+        Runnable r = refreshers.get(currentPage);
+        if (r != null) r.run();
+    }
+
+    /** 현황의 작업별 요약 카드. */
+    private static final class StatCard extends Ui.Card {
+        private final Ui.Chip state = new Ui.Chip();
+        private final JLabel read = number(Ui.INK), ok = number(Ui.OK), error = number(Ui.ERR);
+        private final JLabel last = Ui.sub(" ");
+
+        StatCard(String title) {
+            super(new BorderLayout(0, 12));
+            JPanel head = new JPanel(new BorderLayout());
+            head.setOpaque(false);
+            head.add(Ui.heading(title), BorderLayout.WEST);
+            head.add(state, BorderLayout.EAST);
+            JPanel nums = new JPanel(new GridLayout(1, 3, 12, 0));
+            nums.setOpaque(false);
+            nums.add(cell("읽음", read));
+            nums.add(cell("성공", ok));
+            nums.add(cell("오류", error));
+            add(head, BorderLayout.NORTH);
+            add(nums, BorderLayout.CENTER);
+            add(last, BorderLayout.SOUTH);
+        }
+
+        private static JLabel number(Color c) {
+            JLabel l = new JLabel("-");
+            l.setForeground(c);
+            l.setFont(l.getFont().deriveFont(Font.BOLD, 24f));
+            return l;
+        }
+
+        private static JPanel cell(String name, JLabel value) {
+            JPanel p = new JPanel(new BorderLayout());
+            p.setOpaque(false);
+            p.add(Ui.sub(name), BorderLayout.NORTH);
+            p.add(value, BorderLayout.CENTER);
+            return p;
+        }
+
+        void update(String stateText, JobResult r) {
+            state.show(stateText, stateTone(stateText));
+            read.setText(r == null ? "-" : String.format("%,d", (long) r.read()));
+            ok.setText(r == null ? "-" : String.format("%,d", (long) r.ok()));
+            error.setText(r == null ? "-" : String.format("%,d", (long) r.error()));
+            String text = r == null ? "아직 실행한 적이 없습니다" : "마지막 실행 " + r.finishedAt().format(TS) + " · " + r.message();
+            last.setText(text);
+            last.setToolTipText(text);
+        }
+    }
+
+    private static Ui.Tone stateTone(String s) {
+        return s.equals("실행 중") ? Ui.Tone.OK : s.equals("일시정지") ? Ui.Tone.WARN : Ui.Tone.OFF;
     }
 
     private JComponent statusTab() {
-        JPanel p = new JPanel(new BorderLayout(8, 8));
-        p.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        p.add(new JScrollPane(new JTable(statusModel)), BorderLayout.CENTER);
-        JPanel b = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JButton runDaily = new JButton("일배치 지금 실행");
+        JPanel cards = new JPanel(new GridLayout(1, 0, 14, 0));
+        cards.setOpaque(false);
+        for (JobKind k : JobKind.values()) {
+            StatCard c = new StatCard(k.label());
+            statCards.put(k, c);
+            cards.add(c);
+        }
+        JTable table = new JTable(statusModel);
+        Ui.style(table);
+        Ui.chipColumn(table, "상태", v -> v, MainFrame::stateTone);
+        int[] widths = {180, 80, 140, 64, 64, 56, 200};
+        for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        table.getColumnModel().getColumn(0).setMinWidth(175);   // 작업 이름이 잘리지 않게
+        table.getColumnModel().getColumn(2).setMinWidth(145);   // 마지막 실행 시각
+        Ui.Card tableCard = new Ui.Card(new BorderLayout());
+        tableCard.add(Ui.scroll(table), BorderLayout.CENTER);
+        JButton runDaily = Ui.primary("일배치 지금 실행");
         JButton runDailyFull = new JButton("일배치 전체실행");
         JButton runRt = new JButton("카드데이터연동 전체실행");
         JToggleButton pause = new JToggleButton("일시정지");
@@ -104,39 +231,50 @@ public final class MainFrame extends JFrame {
                 ctx.scheduler.runFull(JobKind.CARD_REALTIME);
         });
         pause.addActionListener(e -> { ctx.scheduler.setPaused(pause.isSelected()); refreshStatus(); });
-        b.add(runDaily); b.add(runDailyFull); b.add(runRt); b.add(pause);
-        p.add(b, BorderLayout.SOUTH);
+        Ui.Card actions = new Ui.Card(new BorderLayout(0, 12));
+        actions.add(Ui.heading("작업 실행"), BorderLayout.NORTH);
+        actions.add(Ui.bar(runDaily, runDailyFull, runRt, pause), BorderLayout.CENTER);
+
+        JPanel top = new JPanel(new BorderLayout(0, 14));
+        top.setOpaque(false);
+        top.add(cards, BorderLayout.NORTH);
+        top.add(actions, BorderLayout.SOUTH);
+        JPanel p = new JPanel(new BorderLayout(0, 14));
+        p.setOpaque(false);
+        p.add(top, BorderLayout.NORTH);
+        p.add(tableCard, BorderLayout.CENTER);
         return p;
     }
 
     private JComponent settingsTab() {
-        JPanel p = new JPanel(new GridBagLayout());
-        p.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(3, 4, 3, 4);
-        g.anchor = GridBagConstraints.WEST;
+        JPanel src = form();
         int row = 0;
-        row = line(p, g, row, "소스 DB 종류", srcType);
-        row = line(p, g, row, "소스 HOST", srcHost);
-        row = line(p, g, row, "소스 Port", srcPort);
-        row = line(p, g, row, "소스 DB명(SID/서비스)", srcDb);
-        row = line(p, g, row, "소스 계정", srcUser);
-        row = line(p, g, row, "소스 비밀번호", pwRow(srcPw));
+        row = line(src, row, "DB 종류", srcType);
+        row = line(src, row, "HOST", srcHost);
+        row = line(src, row, "Port", srcPort);
+        row = line(src, row, "DB명(SID/서비스)", srcDb);
+        row = line(src, row, "계정", srcUser);
+        line(src, row, "비밀번호", pwRow(srcPw));
+
+        JPanel tgt = form();
+        row = 0;
         JLabel tgtKind = new JLabel("MSSQL (고정 — ZTBMS 서버 DB)");
         tgtKind.setFont(tgtKind.getFont().deriveFont(Font.BOLD));
-        row = line(p, g, row, "타깃 DB 종류", tgtKind);
-        row = line(p, g, row, "타깃 HOST", tgtHost);
-        row = line(p, g, row, "타깃 Port", tgtPort);
-        row = line(p, g, row, "타깃 DB명", tgtDb);
-        row = line(p, g, row, "타깃 계정", tgtUser);
-        row = line(p, g, row, "타깃 비밀번호", pwRow(tgtPw));
-        row = line(p, g, row, "드라이버 폴더", driverDir);
-        row = line(p, g, row, "일배치 시각(HH:mm)", dailyTime);
-        row = line(p, g, row, "실시간 폴링(초)", pollSec);
-        g.gridx = 1; g.gridy = row++;
-        p.add(dryRun, g);
+        row = line(tgt, row, "DB 종류", tgtKind);
+        row = line(tgt, row, "HOST", tgtHost);
+        row = line(tgt, row, "Port", tgtPort);
+        row = line(tgt, row, "DB명", tgtDb);
+        row = line(tgt, row, "계정", tgtUser);
+        line(tgt, row, "비밀번호", pwRow(tgtPw));
 
-        JPanel btn = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        JPanel run = form();
+        row = 0;
+        row = line(run, row, "드라이버 폴더", driverDir);
+        row = line(run, row, "일배치 시각(HH:mm)", dailyTime);
+        row = line(run, row, "실시간 폴링(초)", pollSec);
+        dryRun.setOpaque(false);
+        line(run, row, "시험 모드", dryRun);
+
         JButton tSrc = new JButton("소스 접속 테스트");
         JButton tTgt = new JButton("타깃(MSSQL) 접속 테스트");
         srcType.addActionListener(e -> {
@@ -146,23 +284,76 @@ public final class MainFrame extends JFrame {
                 if (cur == JdbcUrl.defaultPort(t)) { srcPort.setValue(JdbcUrl.defaultPort((SourceDbType) srcType.getSelectedItem())); break; }
         });
         JButton mk = new JButton("YS 테이블 생성");
-        JButton save = new JButton("저장");
+        JButton save = Ui.primary("저장");
         tSrc.addActionListener(e -> testSource());
         tTgt.addActionListener(e -> testTarget());
         mk.addActionListener(e -> installSchema());
         save.addActionListener(e -> save());
-        btn.add(tSrc); btn.add(tTgt); btn.add(mk); btn.add(save);
-        g.gridx = 1; g.gridy = row++;
-        p.add(btn, g);
-        g.gridx = 1; g.gridy = row;
-        p.add(settingMsg, g);
-        return new JScrollPane(p);
+
+        JPanel dbs = new JPanel(new GridLayout(1, 2, 14, 0));
+        dbs.setOpaque(false);
+        dbs.add(section("소스 DB", src, Ui.bar(tSrc)));
+        dbs.add(section("타깃 DB", tgt, Ui.bar(tTgt, mk)));
+
+        // 저장 버튼과 결과 메시지는 스크롤해도 보이도록 아래에 고정한다.
+        Ui.Card foot = new Ui.Card(new BorderLayout(14, 0));
+        foot.setBorder(BorderFactory.createEmptyBorder(10, 18, 10, 12));
+        foot.add(settingMsg, BorderLayout.CENTER);
+        foot.add(save, BorderLayout.EAST);
+
+        JPanel body = new WidthTrackingPanel();
+        body.setLayout(new BorderLayout(0, 14));
+        body.setOpaque(false);
+        body.add(dbs, BorderLayout.NORTH);
+        body.add(section("실행 설정", run, null), BorderLayout.SOUTH);
+        JScrollPane scroll = new JScrollPane(body);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+
+        JPanel p = new JPanel(new BorderLayout(0, 14));
+        p.setOpaque(false);
+        p.add(scroll, BorderLayout.CENTER);
+        p.add(foot, BorderLayout.SOUTH);
+        return p;
     }
 
-    private int line(JPanel p, GridBagConstraints g, int row, String label, JComponent c) {
+    /** 스크롤 영역 안에서 폭을 창에 맞춘다(가로 스크롤 방지). */
+    private static final class WidthTrackingPanel extends JPanel implements Scrollable {
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle r, int o, int d) { return 16; }
+        @Override public int getScrollableBlockIncrement(Rectangle r, int o, int d) { return Math.max(16, r.height - 16); }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+    }
+
+    private static JPanel form() {
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setOpaque(false);
+        return p;
+    }
+
+    private static Ui.Card section(String title, JComponent form, JComponent buttons) {
+        Ui.Card c = new Ui.Card(new BorderLayout(0, 12));
+        c.add(Ui.heading(title), BorderLayout.NORTH);
+        c.add(form, BorderLayout.CENTER);
+        if (buttons != null) c.add(buttons, BorderLayout.SOUTH);
+        return c;
+    }
+
+    private int line(JPanel p, int row, String label, JComponent c) {
+        GridBagConstraints g = new GridBagConstraints();
+        g.insets = new Insets(4, 0, 4, 12);
+        g.anchor = GridBagConstraints.WEST;
         g.gridx = 0; g.gridy = row;
-        p.add(new JLabel(label), g);
+        JLabel l = Ui.bold(label);
+        l.setLabelFor(c);
+        p.add(l, g);
         g.gridx = 1;
+        g.weightx = 1;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.insets = new Insets(4, 0, 4, 0);
         p.add(c, g);
         return row + 1;
     }
@@ -172,8 +363,11 @@ public final class MainFrame extends JFrame {
         char echo = f.getEchoChar();
         JCheckBox show = new JCheckBox("표시");
         show.addActionListener(e -> f.setEchoChar(show.isSelected() ? (char) 0 : echo));
-        JPanel r = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        r.add(f); r.add(Box.createHorizontalStrut(6)); r.add(show);
+        show.setOpaque(false);
+        JPanel r = new JPanel(new BorderLayout(8, 0));
+        r.setOpaque(false);
+        r.add(f, BorderLayout.CENTER);
+        r.add(show, BorderLayout.EAST);
         return r;
     }
 
@@ -281,18 +475,14 @@ public final class MainFrame extends JFrame {
     }
 
     private void msg(String s, boolean error) {
-        settingMsg.setForeground(error ? new Color(0xB00020) : new Color(0x1B5E20));
+        settingMsg.setForeground(error ? Ui.ERR : Ui.OK);
         settingMsg.setText(s);
+        settingMsg.setToolTipText(s);
     }
 
     private void onResult(JobResult r) {
         refreshStatus();
-        if (isShowing()) {
-            // 보이는 탭만 DB에서 다시 읽는다(작업 종료 시점에 맞춰 갱신)
-            for (Component c : ((JTabbedPane) getContentPane().getComponent(0)).getComponents()) {
-                if (c.isShowing()) refreshTab(c);
-            }
-        }
+        if (isShowing()) refreshPage();   // 보이는 화면만 DB에서 다시 읽는다(작업 종료 시점에 맞춰 갱신)
     }
 
     public void refreshStatus() {
@@ -306,6 +496,7 @@ public final class MainFrame extends JFrame {
                     r == null ? "-" : r.finishedAt().format(TS),
                     r == null ? "" : r.read(), r == null ? "" : r.ok(), r == null ? "" : r.error(),
                     r == null ? "" : r.message()};
+            statCards.get(k).update(state, r);
             if (fresh) statusModel.addRow(v);
             else for (int i = 0; i < v.length; i++)
                 if (!java.util.Objects.equals(statusModel.getValueAt(row, i), v[i])) statusModel.setValueAt(v[i], row, i);
