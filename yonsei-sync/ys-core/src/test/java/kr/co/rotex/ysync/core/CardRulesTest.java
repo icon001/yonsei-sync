@@ -14,7 +14,11 @@ class CardRulesTest {
         assertThat(CardRules.cardNo(row("0", "0", "M05S100000001N01", "0")).no()).isEqualTo("M05S100000001N01");
         assertThat(CardRules.cardNo(row("0", "1", " B05S100000001N02 ", "0")).no()).isEqualTo("B05S100000001N02");
         assertThat(CardRules.cardNo(row("0", "0", "B05SHORT", "0")).no()).isEqualTo("B05SHORT");
-        assertThat(CardRules.cardNo(row("0", "0", "1".repeat(21), "0")).problem().code()).isEqualTo("CARDNO_TOO_LONG");
+        // 16자리를 넘으면 앞 16자리만(실데이터: 20자리 모바일 카드번호)
+        assertThat(CardRules.cardNo(row("0", "0", "8982052403138811579F", "0")).no()).isEqualTo("8982052403138811");
+        assertThat(CardRules.cardNo(row("0", "0", "12345678901234567", "0")).no()).isEqualTo("1234567890123456");
+        assertThat(CardRules.cardNo(row("0", "0", "1".repeat(30), "0")).no()).isEqualTo("1".repeat(16));
+        assertThat(CardRules.cardNo(row("0", "0", "1234567890123456", "0")).no()).isEqualTo("1234567890123456");
         assertThat(CardRules.cardNo(row("0", "0", "M05 S1", "0")).problem().code()).isEqualTo("CARDNO_FORMAT");
         assertThat(CardRules.cardNo(row("0", "0", " ", "0")).problem().code()).isEqualTo("CARDNO_MISSING");
     }

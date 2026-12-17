@@ -4,8 +4,7 @@ import java.util.regex.Pattern;
 
 /** Y_MCARDTYPE 변환 규칙(DB 비의존). PRD §6.3. */
 public final class CardRules {
-    public static final int CARDNO_MAX = 20;
-    /** RF 카드번호 길이: 앞 8자리 + '*' 8자리. */
+    /** 카드번호 최대 길이. 더 길면 앞 16자리만 쓴다(모바일). RF 카드번호도 이 길이(앞 8자리 + '*' 8자리). */
     public static final int CARDNO_LEN = 16;
     /** RF 카드번호에서 사용하는 앞자리 수. */
     private static final int RF_KEEP = 8;
@@ -40,7 +39,7 @@ public final class CardRules {
     /**
      * 카드번호(TB_CARD.CA_CARDNO) 결정. 학교가 M_CARDNO로 보내 주므로 직접 만들지 않는다.
      * <ul>
-     *   <li>모바일(M_CARDTYPE=0): M_CARDNO 그대로(공백 없음, 20자 이하).</li>
+     *   <li>모바일(M_CARDTYPE=0): M_CARDNO 그대로(공백 없음). 16자리를 넘으면 앞 16자리만 쓴다.</li>
      *   <li>RF(M_CARDTYPE=1): M_CARDNO의 앞 8자리만 쓰고 뒤 8자리는 '*'로 채워 16자리로 만든다.</li>
      * </ul>
      */
@@ -49,8 +48,7 @@ public final class CardRules {
         if (no == null) return fail("CARDNO_MISSING", "카드번호가 비어 있음");
         if (!PHYSICAL.matcher(no).matches()) return fail("CARDNO_FORMAT", "카드번호에 공백 포함: " + no);
         if (isMobile(r)) {
-            if (no.length() > CARDNO_MAX) return fail("CARDNO_TOO_LONG", "카드번호가 " + CARDNO_MAX + "자 초과: " + no);
-            return new Built(no, null);
+            return new Built(no.length() > CARDNO_LEN ? no.substring(0, CARDNO_LEN) : no, null);
         }
         if (no.length() < RF_KEEP) return fail("CARDNO_FORMAT", "RF 카드번호가 " + RF_KEEP + "자리 미만: " + no);
         return new Built(padRight(no.substring(0, RF_KEEP), CARDNO_LEN), null);
