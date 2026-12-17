@@ -46,6 +46,18 @@ class MemberRulesTest {
     }
 
     @Test
+    void blankGubun_isUnknown() {
+        for (String g : new String[]{null, "", " "}) {
+            MemberRow r = row("S1", "홍", "A", g, 1);
+            assertThat(r.gubun()).isEqualTo("0");
+            assertThat(r.gubunName()).isEqualTo("상태모름");
+            assertThat(MemberRules.validate(r)).isNull();
+            assertThat(MemberRules.posiCode(r.gubun())).isEqualTo("000");
+        }
+        assertThat(MemberRules.isRetired(row("S1", "홍", "A", null, null))).isTrue();   // 상태도 NULL이면 제적
+    }
+
+    @Test
     void statusAndDates() {
         assertThat(MemberRules.wgCode(1)).isEqualTo("1");
         assertThat(MemberRules.wgCode(2)).isEqualTo("2");

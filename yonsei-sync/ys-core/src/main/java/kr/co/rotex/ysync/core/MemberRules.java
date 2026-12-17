@@ -51,7 +51,7 @@ public final class MemberRules {
         return null;
     }
 
-    /** 구분 → 직위코드(3자리). 구분 1~6 → "001"~"006". 매핑 테이블화 전까지의 기본 규칙. */
+    /** 구분 → 직위코드(3자리). 구분 1~6 → "001"~"006", 0(상태모름) → "000". 매핑 테이블화 전까지의 기본 규칙. */
     public static String posiCode(String gubun) { return "00" + gubun.trim(); }
 
     /** Y_STATUS와 같은 근무구분 코드: 1 재학, 2 휴학, 3 졸업, 4 제적, 5 수료. (구분을 모를 때의 기본값) */
